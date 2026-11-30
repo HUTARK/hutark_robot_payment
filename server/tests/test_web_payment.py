@@ -117,7 +117,9 @@ def test_robot_list_reloads_when_file_changes(reg_client, robots_file):
     st = robots_file.stat()
     os.utime(robots_file, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
     assert reg_client.get("/ai-plan/robot?robot_id=NEW004").status_code == 200
-    assert reg_client.get("/ai-plan/robot?robot_id=LISA002").status_code == 404
+    # robots.txt only ADDS robots; taking a line out does not remove the robot
+    # (it may have payments) - disable it in the admin dashboard instead.
+    assert reg_client.get("/ai-plan/robot?robot_id=LISA002").status_code == 200
 
 
 def test_robot_list_missing_fails_closed(tmp_path, razorpay):

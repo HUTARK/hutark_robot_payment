@@ -35,10 +35,11 @@ Safety
 
 Config: environment variables only (see REQUIRED_ENV). Missing ones stop the
 app at startup, so a broken /etc/hutark-ai.env shows up in `journalctl`.
-Optional: AI_PLAN_ROBOTS = path of the factory robot list (one robot_id per
-line, optionally followed by the model, `#` comments). When set, orders are
-accepted only for robots on that list, so a typo on the payment page cannot
-pay for a robot that does not exist. Re-read automatically when it changes.
+Factory robot list: table `robots`, managed in the admin dashboard. Orders
+are accepted only for robots on it, so a typo cannot pay for a robot that
+does not exist. Optional AI_PLAN_ROBOTS = a robots.txt (one robot_id per
+line, optionally followed by the model, `#` comments) whose lines are
+imported into the table whenever the file changes.
 
 Local run (test keys):  python recharge_api.py   (listens on 127.0.0.1:8080)
 Production:             gunicorn -w 2 -b 127.0.0.1:8080 recharge_api:app
@@ -132,6 +133,12 @@ CREATE TABLE IF NOT EXISTS robot_status(
     active INTEGER, reason TEXT, credit_inr REAL, used_inr REAL,
     remaining_inr REAL, days_left REAL, valid_until REAL, answers INTEGER,
     recharge_id TEXT);
+-- Factory robot list (admin dashboard; robots.txt lines are imported).
+CREATE TABLE IF NOT EXISTS robots(
+    robot_id TEXT PRIMARY KEY, model TEXT, serial TEXT, notes TEXT,
+    active INTEGER NOT NULL DEFAULT 1, added REAL, added_by TEXT,
+    updated REAL, updated_by TEXT, source TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS robots_id_nocase ON robots(upper(robot_id));
 -- Usage per robot per day (IST) and plan: the last values reported that day.
 CREATE TABLE IF NOT EXISTS usage_daily(
     robot_id TEXT NOT NULL, day TEXT NOT NULL, recharge_id TEXT NOT NULL,
@@ -149,61 +156,171 @@ MIGRATIONS = {
 RECHARGE_COLS = "payment_id, order_id, robot_id, credit_inr, days, code, created"
 
 
-class RobotRegistry:
-    """Factory list of robot ids (optional). Re-read when the file changes.
-    Matching ignores upper/lower case ("liza001" finds "LIZA001"), and the
-    id is always returned exactly as written in the list, because the robot
-    compares the id in its code with its own id exactly."""
+MODEL_RE = re.compile(r"^[A-Za-z0-9 ._()-]{1,40}$")
+SERIAL_RE = re.compile(r"^[A-Za-z0-9._/-]{1,64}$")
+NOTES_MAX = 200
 
-    def __init__(self, path):
-        self.path = path
+
+class RobotRegistry:
+    """The factory robot list, kept in the database (table `robots`).
+
+    Robots are added in the admin dashboard. The old robots.txt
+    (AI_PLAN_ROBOTS) still works for ADDING robots: its lines are imported
+    whenever the file changes (removing a line does nothing - disable the
+    robot in the dashboard instead).
+
+    The list is in force (unknown robots are refused) when AI_PLAN_ROBOTS is
+    set or the table holds any robot. A disabled robot counts as unknown.
+    Matching ignores upper/lower case; the id is always returned exactly as
+    stored, because the robot compares the id in its code with its own id."""
+
+    def __init__(self, path, db):
+        self.path, self.db = path, db
         self._mtime = None
-        self._robots = {}
+        self._file_error_logged = False
         self._lock = threading.Lock()
 
-    def _load(self):
-        mtime = os.stat(self.path).st_mtime_ns
+    def _sync_file(self):
+        if not self.path:
+            return
+        try:
+            mtime = os.stat(self.path).st_mtime_ns
+        except OSError as e:
+            if not self._file_error_logged:
+                log.error("robot list %s unreadable: %s", self.path, type(e).__name__)
+                self._file_error_logged = True
+            return
         if mtime == self._mtime:
             return
-        robots = {}
+        rows = []
         with open(self.path, encoding="utf-8") as f:
             for line in f:
                 parts = line.split("#", 1)[0].split(None, 1)
                 if parts and ROBOT_ID_RE.match(parts[0]):
-                    model = parts[1].strip() if len(parts) > 1 else None
-                    robots[parts[0].upper()] = (parts[0], model)
-        self._robots, self._mtime = robots, mtime
-        log.info("robot list loaded: %d robots", len(robots))
+                    model = parts[1].strip()[:40] if len(parts) > 1 else None
+                    rows.append((parts[0], model))
+        now, added = time.time(), 0
+        with self.db() as con:
+            for rid, model in rows:
+                added += con.execute(
+                    "INSERT OR IGNORE INTO robots(robot_id, model, active, added, "
+                    "added_by, source) VALUES (?,?,1,?,'robots.txt','file')",
+                    (rid, model, now)).rowcount
+        self._mtime, self._file_error_logged = mtime, False
+        log.info("robot list file read: %d robots, %d new", len(rows), added)
 
     @property
     def enabled(self):
-        return bool(self.path)
-
-    def all(self):
-        """[(robot_id, model)] in file order; [] with no list."""
-        if not self.path:
-            return []
         with self._lock:
-            try:
-                self._load()
-            except OSError:
-                pass
-            return list(self._robots.values())
+            self._sync_file()
+        if self.path:
+            return True
+        with self.db() as con:
+            return con.execute("SELECT 1 FROM robots LIMIT 1").fetchone() is not None
 
     def lookup(self, robot_id):
-        """-> (robot_id as in the list, model), or (None, None) if unknown.
-        With no list configured every valid id is accepted as given."""
-        if not self.path:
+        """-> (robot_id as stored, model), or (None, None) if unknown or
+        disabled. With no list in force every valid id is accepted as given."""
+        if not self.enabled:
             return robot_id, None
+        with self.db() as con:
+            row = con.execute("SELECT robot_id, model FROM robots WHERE "
+                              "upper(robot_id)=upper(?) AND active=1",
+                              (robot_id,)).fetchone()
+        return (row["robot_id"], row["model"]) if row else (None, None)
+
+    def all(self):
+        """Every robot on the list (disabled ones too), oldest first."""
         with self._lock:
-            try:
-                self._load()
-            except OSError as e:
-                # Keep the last good list; with none at all, refuse (fail closed).
-                log.error("robot list %s unreadable: %s", self.path, type(e).__name__)
-                if self._mtime is None:
-                    return None, None
-            return self._robots.get(robot_id.upper(), (None, None))
+            self._sync_file()
+        with self.db() as con:
+            return [dict(r) for r in con.execute(
+                "SELECT robot_id, model, serial, notes, active, added, added_by, "
+                "updated, updated_by, source FROM robots ORDER BY added, rowid")]
+
+    @staticmethod
+    def clean(item):
+        """Validate one robot from the dashboard -> (values, error)."""
+        if not isinstance(item, dict):
+            return None, "not a robot"
+        rid = item.get("robot_id")
+        rid = rid.strip() if isinstance(rid, str) else ""
+        if not ROBOT_ID_RE.match(rid):
+            return None, "robot ID: 1-64 letters, digits, - or _"
+        if rid != rid.upper():
+            return None, "robot ID must be in capital letters, exactly as in the robot's robot_identity.json"
+        vals = {"robot_id": rid}
+        for key, regex in (("model", MODEL_RE), ("serial", SERIAL_RE)):
+            v = item.get(key)
+            v = v.strip() if isinstance(v, str) else ""
+            if v and not regex.match(v):
+                return None, f"{key}: letters, digits and . _ - only (max {40 if key == 'model' else 64})"
+            vals[key] = v or None
+        notes = item.get("notes")
+        notes = " ".join(notes.split())[:NOTES_MAX] if isinstance(notes, str) else ""
+        vals["notes"] = notes or None
+        return vals, None
+
+    def add(self, items, user):
+        """Add robots -> [{robot_id, ok, error?}] in the given order."""
+        with self._lock:
+            self._sync_file()                   # robots.txt first: no duplicates
+        out, now = [], time.time()
+        with self.db() as con:
+            for item in items:
+                vals, err = self.clean(item)
+                if err:
+                    rid = item.get("robot_id") if isinstance(item, dict) else None
+                    out.append({"robot_id": rid if isinstance(rid, str) else None,
+                                "ok": False, "error": err})
+                    continue
+                same = con.execute("SELECT robot_id FROM robots WHERE upper(robot_id)="
+                                   "upper(?)", (vals["robot_id"],)).fetchone()
+                if same:
+                    out.append({"robot_id": vals["robot_id"], "ok": False,
+                                "error": f"already on the list as {same['robot_id']}"})
+                    continue
+                con.execute("INSERT INTO robots(robot_id, model, serial, notes, active, "
+                            "added, added_by, source) VALUES (?,?,?,?,1,?,?,'admin')",
+                            (vals["robot_id"], vals["model"], vals["serial"],
+                             vals["notes"], now, user))
+                out.append({"robot_id": vals["robot_id"], "ok": True})
+        for r in out:
+            if r["ok"]:
+                log.info("admin %s added robot %s", user, r["robot_id"])
+        return out
+
+    def update(self, robot_id, changes, user):
+        """Change model/serial/notes/active of a robot -> (row, error)."""
+        with self._lock:
+            self._sync_file()
+        with self.db() as con:
+            row = con.execute("SELECT * FROM robots WHERE robot_id=?",
+                              (robot_id,)).fetchone()
+            if not row:
+                return None, "unknown robot"
+            merged = {"robot_id": robot_id, "model": row["model"],
+                      "serial": row["serial"], "notes": row["notes"]}
+            merged.update({k: v for k, v in changes.items()
+                           if k in ("model", "serial", "notes")})
+            vals, err = self.clean(merged)
+            if err:
+                return None, err
+            active = row["active"]
+            if "active" in changes:
+                if not isinstance(changes["active"], bool):
+                    return None, "active must be true or false"
+                active = 1 if changes["active"] else 0
+            con.execute("UPDATE robots SET model=?, serial=?, notes=?, active=?, "
+                        "updated=?, updated_by=? WHERE robot_id=?",
+                        (vals["model"], vals["serial"], vals["notes"], active,
+                         time.time(), user, robot_id))
+            new = dict(con.execute("SELECT * FROM robots WHERE robot_id=?",
+                                   (robot_id,)).fetchone())
+        log.info("admin %s updated robot %s: %s", user, robot_id,
+                 ", ".join(sorted(k for k in changes if k in
+                                  ("model", "serial", "notes", "active"))))
+        return new, None
 
 
 class RateLimiter:
@@ -268,7 +385,6 @@ def create_app(env=None):
     # which appends the real client IP to X-Forwarded-For.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     limiters = {name: RateLimiter(*lim) for name, lim in RATE_LIMITS.items()}
-    registry = RobotRegistry(env.get("AI_PLAN_ROBOTS") or None)
     db_path = cfg["AI_PLAN_DB"]
     key_mode = "live" if cfg["RAZORPAY_KEY_ID"].startswith("rzp_live_") else "test"
 
@@ -318,6 +434,7 @@ def create_app(env=None):
             con.close()
 
     init_db()
+    registry = RobotRegistry(env.get("AI_PLAN_ROBOTS") or None, db)
 
     # ── helpers ───────────────────────────────────────────────────────────
     def client_ip():

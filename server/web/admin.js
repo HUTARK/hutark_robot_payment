@@ -44,6 +44,7 @@
 
   // Plan state for a robot, as (status kind, label). Never color alone.
   function planState(r) {
+    if (r.disabled) return ["none", "Disabled"];
     if (!r.last_seen) return ["none", "Not reporting"];
     if (r.reason === "no_plan") return ["serious", "No plan"];
     if (r.reason === "expired") return ["critical", "Expired"];
@@ -53,6 +54,7 @@
     return low ? ["warning", "Running low"] : ["good", "Active"];
   }
   function needsAttention(r) {
+    if (r.disabled) return false;
     var k = planState(r)[0];
     return k === "serious" || k === "critical" || k === "warning" || r.waiting_codes > 0;
   }
@@ -96,8 +98,10 @@
         var v = c.render(r);
         return el("td", { cls: c.num ? "num" : "" }, [typeof v === "string" ? v : v]);
       }));
+      if (r.disabled) tr.className = "disabled";
       if (onClick) {
-        tr.className = "click" + (selectedKey && selectedKey(r) ? " selected" : "");
+        tr.className = "click" + (selectedKey && selectedKey(r) ? " selected" : "") +
+                       (r.disabled ? " disabled" : "");
         tr.tabIndex = 0;
         tr.addEventListener("click", function () { onClick(r); });
         tr.addEventListener("keydown", function (e) { if (e.key === "Enter") onClick(r); });
@@ -176,7 +180,8 @@
     var rows = state.robots.filter(function (r) {
       if (only && !needsAttention(r)) return false;
       return !q || r.robot_id.toLowerCase().indexOf(q) >= 0 ||
-             (r.model || "").toLowerCase().indexOf(q) >= 0;
+             (r.model || "").toLowerCase().indexOf(q) >= 0 ||
+             (r.serial || "").toLowerCase().indexOf(q) >= 0;
     });
     table($("robots"), robotCols, rows, openRobot,
           function (r) { return r.robot_id === state.selected; });
@@ -210,6 +215,7 @@
       el("button", { cls: "link", text: "Close" })]));
     box.querySelector(".detail-head button").addEventListener("click", function () {
       state.selected = null; state.detail = null; box.hidden = true; renderRobots(); });
+    if (r.listed) box.appendChild(robotFacts(r));
 
     var tiles = el("div", { cls: "tiles" });
     [tile("Credit used", r.credit_inr ? rupees(r.used_inr, 2) + " of " + rupees(r.credit_inr) : "–",
@@ -256,6 +262,176 @@
     box.appendChild(d.payments.length ? el("div", { cls: "table-wrap" }, [pt])
                                       : el("p", { cls: "muted", text: "No payments yet." }));
   }
+
+  // ── factory list: add / edit / disable ──────────────────────────────────
+  function post(path, body) {
+    return fetch(path, { method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "hutark-admin" },
+      body: JSON.stringify(body) }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          return { status: r.status, data: d }; });
+      }, function () { return { status: 0, data: { error: "Cannot reach the server." } }; });
+  }
+  function payLink(id) { return location.origin + "/recharge?robot=" + encodeURIComponent(id); }
+  function copyButton(text) {
+    var b = el("button", { cls: "ghost", type: "button", text: "Copy payment link" });
+    b.addEventListener("click", function () {
+      var done = function () { b.textContent = "Copied ✓"; setTimeout(function () {
+        b.textContent = "Copy payment link"; }, 1500); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {
+        window.prompt("Copy this link:", text); });
+      else window.prompt("Copy this link:", text);
+    });
+    return b;
+  }
+
+  function robotFacts(r) {
+    var wrap = el("div");
+    var dl = el("dl", { cls: "facts" });
+    function fact(k, v) { dl.appendChild(el("dt", { text: k })); dl.appendChild(el("dd", null, [v])); }
+    fact("Model", r.model || "–");
+    fact("Serial", r.serial || "–");
+    fact("Notes", r.notes || "–");
+    fact("Added", r.added ? when(r.added) + (r.added_by ? " by " + r.added_by : "") : "–");
+    if (r.updated) fact("Last change", when(r.updated) + (r.updated_by ? " by " + r.updated_by : ""));
+    fact("Payment link", el("span", null, [el("code", { text: payLink(r.robot_id) }), " ",
+                                          copyButton(payLink(r.robot_id))]));
+    wrap.appendChild(dl);
+
+    var actions = el("div", { cls: "row-actions" });
+    var edit = el("button", { cls: "ghost", type: "button", text: "Edit details" });
+    var toggle = el("button", { cls: r.disabled ? "primary" : "danger", type: "button",
+                                text: r.disabled ? "Enable robot" : "Disable robot" });
+    var msg = el("span", { cls: "muted small" });
+    actions.appendChild(edit); actions.appendChild(toggle); actions.appendChild(msg);
+    wrap.appendChild(actions);
+
+    toggle.addEventListener("click", function () {
+      var on = r.disabled;
+      if (!on && !window.confirm("Disable " + r.robot_id + "?\n\nIt can no longer be paid for and " +
+          "won't get a free month. Its history stays. You can enable it again any time.")) return;
+      toggle.disabled = true;
+      post("/admin/api/robots/" + encodeURIComponent(r.robot_id), { active: on }).then(function (res) {
+        toggle.disabled = false;
+        if (res.status !== 200) { msg.textContent = res.data.error || "Failed."; return; }
+        load();
+      });
+    });
+
+    edit.addEventListener("click", function () {
+      var form = el("form", { cls: "form-grid" });
+      function field(label, id, value, max) {
+        var input = el("input", { id: id, maxlength: String(max) }); input.value = value || "";
+        form.appendChild(el("label", null, [label, input])); return input;
+      }
+      var m = field("Model", "ed-model", r.model, 40);
+      var s = field("Serial number", "ed-serial", r.serial, 64);
+      var n = field("Notes", "ed-notes", r.notes, 200);
+      n.parentNode.className = "wide";
+      var save = el("button", { cls: "primary", type: "submit", text: "Save" });
+      var cancel = el("button", { cls: "link", type: "button", text: "Cancel" });
+      var err = el("span", { cls: "small", text: "" }); err.style.color = "var(--critical)";
+      form.appendChild(el("div", { cls: "wide" }, [save, " ", cancel, " ", err]));
+      actions.replaceWith(form);
+      cancel.addEventListener("click", function () { renderDetail(); });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault(); save.disabled = true;
+        post("/admin/api/robots/" + encodeURIComponent(r.robot_id),
+             { model: m.value.trim(), serial: s.value.trim(), notes: n.value.trim() })
+          .then(function (res) {
+            save.disabled = false;
+            if (res.status !== 200) { err.textContent = res.data.error || "Failed."; return; }
+            load();
+          });
+      });
+    });
+    return wrap;
+  }
+
+  function showAddResults(results) {
+    var box = $("add-results"); box.textContent = "";
+    var ok = results.filter(function (x) { return x.ok; }).length;
+    box.appendChild(el("p", { cls: "small", text: ok + " added" +
+      (results.length - ok ? ", " + (results.length - ok) + " not added" : "") + "." }));
+    results.forEach(function (x) {
+      var row = el("div", { cls: "result" }, [el("b", { text: x.robot_id || "(no ID)" })]);
+      if (x.ok) {
+        row.appendChild(status("good", "Added"));
+        row.appendChild(el("span", { cls: "link-text", text: payLink(x.robot_id) }));
+        row.appendChild(copyButton(payLink(x.robot_id)));
+      } else {
+        row.appendChild(status("critical", x.error || "Not added"));
+      }
+      box.appendChild(row);
+    });
+  }
+  function addRobots(list, button) {
+    if (!list.length) return;
+    button.disabled = true;
+    post("/admin/api/robots", { robots: list }).then(function (res) {
+      button.disabled = false;
+      if (res.status !== 200) {
+        showAddResults([{ robot_id: null, ok: false, error: res.data.error || "Failed." }]); return; }
+      showAddResults(res.data.results);
+      if (res.data.added) load();
+    });
+  }
+  function upperId(v) { return (v || "").replace(/\s+/g, "").toUpperCase(); }
+
+  $("add-toggle").addEventListener("click", function () {
+    $("add-panel").hidden = !$("add-panel").hidden;
+    if (!$("add-panel").hidden) $("add-id").focus();
+  });
+  $("add-close").addEventListener("click", function () { $("add-panel").hidden = true; });
+  $("add-model").addEventListener("change", function () {
+    $("add-model-other-wrap").hidden = $("add-model").value !== "";
+  });
+  $("add-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var model = $("add-model").value || $("add-model-other").value.trim();
+    var robot = { robot_id: upperId($("add-id").value), model: model,
+                  serial: $("add-serial").value.trim().toUpperCase(), notes: $("add-notes").value.trim() };
+    addRobots([robot], e.submitter || $("add-form").querySelector("button"));
+    $("add-id").value = ""; $("add-serial").value = ""; $("add-id").focus();
+  });
+  // Bulk: parse, show a preview of exactly what will be added, add on Confirm.
+  $("bulk-add").addEventListener("click", function () {
+    var good = [], bad = [];
+    $("bulk-text").value.split(/\r?\n/).forEach(function (raw, i) {
+      var line = raw.split("#")[0].trim();
+      if (!line) return;
+      var p = line.split(/\s+/);
+      if (p.length > 3) {
+        bad.push({ line: i + 1, text: line, why: "more than 3 words (ID, model, serial)" }); return; }
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(p[0])) {
+        bad.push({ line: i + 1, text: line, why: "robot ID: letters, digits, - or _" }); return; }
+      good.push({ robot_id: p[0].toUpperCase(), model: p[1] || "", serial: (p[2] || "").toUpperCase() });
+    });
+    var box = $("add-results"); box.textContent = "";
+    if (good.length > 500) {
+      box.appendChild(status("critical", "At most 500 robots at once.")); return; }
+    box.appendChild(el("p", { cls: "small", text: "Check before adding: " + good.length +
+      " robot(s)" + (bad.length ? ", " + bad.length + " line(s) with errors (not added)" : "") + "." }));
+    var t = el("table");
+    table(t, [{ title: "Robot ID", render: function (x) { return el("b", { text: x.robot_id }); } },
+              { title: "Model", render: function (x) { return x.model || "–"; } },
+              { title: "Serial", render: function (x) { return x.serial || "–"; } }], good);
+    if (good.length) box.appendChild(el("div", { cls: "table-wrap" }, [t]));
+    bad.forEach(function (b) {
+      box.appendChild(el("div", { cls: "result" }, [el("b", { text: "Line " + b.line }),
+        el("code", { text: b.text }), status("critical", b.why)]));
+    });
+    if (!good.length) return;
+    var confirm = el("button", { cls: "primary", type: "button", text: "Confirm – add " + good.length });
+    var cancel = el("button", { cls: "link", type: "button", text: "Cancel" });
+    box.appendChild(el("div", { cls: "row-actions" }, [confirm, cancel]));
+    confirm.style.marginTop = "10px";
+    cancel.addEventListener("click", function () { box.textContent = ""; });
+    confirm.addEventListener("click", function () {
+      addRobots(good, confirm);
+      $("bulk-text").value = "";
+    });
+  });
 
   function istDay(date) {
     return new Date(date.getTime()).toLocaleDateString("en-CA", { timeZone: TZ });

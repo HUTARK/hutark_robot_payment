@@ -53,8 +53,39 @@
   <!-- Robots -->
   <section id="view-robots" class="view" hidden>
     <div class="filters">
-      <input id="robot-search" type="search" placeholder="Search robot ID or model" aria-label="Search robots">
+      <input id="robot-search" type="search" placeholder="Search robot ID, model or serial" aria-label="Search robots">
       <label><input type="checkbox" id="robot-attention"> Needs attention only</label>
+      <button id="add-toggle" class="primary" type="button">+ Add robots</button>
+    </div>
+
+    <div id="add-panel" class="card" hidden>
+      <div class="card-head">
+        <h2>Add robots to the factory list</h2>
+        <button class="link" id="add-close" type="button">Close</button>
+      </div>
+      <p class="muted small">Only robots on this list can be paid for, and each new robot gets its first
+        month free when it first checks in. The robot ID must match the robot's
+        <code>robot_identity.json</code> exactly (capital letters).</p>
+      <form id="add-form" class="form-grid" autocomplete="off">
+        <label>Robot ID<input id="add-id" required maxlength="64" spellcheck="false" placeholder="GIYA002"></label>
+        <label>Model
+          <select id="add-model">
+            <option>Liza</option><option>Giya</option><option>Luna</option><option value="">Other…</option>
+          </select>
+        </label>
+        <label id="add-model-other-wrap" hidden>Other model<input id="add-model-other" maxlength="40"></label>
+        <label>Serial number <span class="muted">(optional)</span><input id="add-serial" maxlength="64" spellcheck="false" placeholder="GIYA-HW-000002"></label>
+        <label class="wide">Notes <span class="muted">(optional, e.g. batch or customer)</span><input id="add-notes" maxlength="200"></label>
+        <div class="wide"><button class="primary" type="submit">Add robot</button></div>
+      </form>
+      <details id="bulk">
+        <summary>Add many at once</summary>
+        <p class="muted small">One robot per line: <code>ROBOT_ID  Model  [Serial]</code> – e.g.
+          <code>GIYA002 Giya GIYA-HW-000002</code>. Up to 500 lines.</p>
+        <textarea id="bulk-text" rows="7" spellcheck="false" placeholder="GIYA002 Giya GIYA-HW-000002&#10;GIYA003 Giya GIYA-HW-000003"></textarea>
+        <button class="primary" id="bulk-add" type="button">Add all</button>
+      </details>
+      <div id="add-results"></div>
     </div>
     <div class="card">
       <div class="table-wrap"><table id="robots"></table></div>

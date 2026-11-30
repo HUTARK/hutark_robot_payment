@@ -60,16 +60,22 @@ server issues it a free code (`recharge_id` `free_<robot_id>`, source
 ago. `/ai-plan/pending` re-signs unapplied codes older than 6 days
 (same recharge_id, credit and days, so still usable once).
 
-Optional `AI_PLAN_ROBOTS`: path of the factory robot list. Orders are then
-accepted only for robots on it, so a typo on the payment page cannot pay for
-a robot that doesn't exist. One robot per line, optionally followed by the
-model shown on the page; `#` starts a comment. Changes are picked up
-without a restart. If the file is missing, no orders are accepted.
+**Factory robot list:** table `robots` in the database, managed in the admin
+dashboard (Robots → "+ Add robots": one robot or a pasted batch; each robot
+can be edited or disabled – never deleted, so its history stays). Orders are
+accepted only for enabled robots on the list, so a typo on the payment page
+cannot pay for a robot that doesn't exist. The list is in force as soon as it
+holds one robot (or `AI_PLAN_ROBOTS` is set).
+
+Optional `AI_PLAN_ROBOTS`: path of a `robots.txt` whose lines are **imported**
+into the table whenever the file changes (one robot per line, optionally
+followed by the model; `#` starts a comment). Taking a line out does not
+remove a robot – disable it in the dashboard.
 
 ```
 # robots.txt
 GIYA001  Giya
-LISA002  Lisa
+LIZA001  Liza
 ```
 
 Tests (Razorpay mocked, no network):

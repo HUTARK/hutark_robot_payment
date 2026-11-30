@@ -7,6 +7,9 @@ admin.py - internal admin dashboard: robot usage and payment history.
     GET /admin/api/robots/<robot_id>   one robot: status, daily usage, payments
     GET /admin/api/payments            payment history (?unpaid=1 adds abandoned checkouts)
     GET /admin/api/payments.csv        the same as a spreadsheet file
+    POST /admin/api/robots             add robots to the factory list
+                                       {"robots": [{robot_id, model, serial, notes}]}
+    POST /admin/api/robots/<robot_id>  edit {model, serial, notes} or {active: false/true}
 
 Login is done by nginx (HTTP basic auth over HTTPS, one account per team
 member). nginx then passes the signed-in name in the X-Hutark-Admin header
@@ -14,7 +17,11 @@ and removes that header from every other request, so the app only has to
 check that it is there. Without it every /admin URL answers 404, so a
 broken nginx config hides the dashboard instead of opening it.
 
-Read-only: nothing here changes payments, codes or robots. Robot usage comes
+The only changes possible are to the factory robot list (add, edit, disable;
+never delete - payment history stays linked). Writes must be JSON with the
+header X-Requested-With: hutark-admin and, when the browser sends an Origin,
+come from this site, so another website cannot make a signed-in browser
+change anything (CSRF). Nothing here changes payments or codes. Robot usage comes
 from the robots' own check-ins (POST /ai-plan/checkin), so it is what the
 robot reported - treat it as information, not as billing data.
 """
@@ -29,6 +36,7 @@ ADMIN_HEADER = "X-Hutark-Admin"
 ADMIN_USER_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 ONLINE_WITHIN_S = 15 * 60            # robots check in every 1-5 minutes
 ABANDONED_AFTER_S = 30 * 60          # an unpaid order older than this
+MAX_ROBOTS_PER_ADD = 500
 ADMIN_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
              "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
              "form-action 'none'; frame-ancestors 'none'")
@@ -108,8 +116,7 @@ def register(app, db, registry, web_dir, log, ist_day):
 
     def robot_rows(con):
         now = time.time()
-        listed = registry.all()
-        models = {rid: model for rid, model in listed}
+        listed = {r["robot_id"]: r for r in registry.all()}
         status = {r["robot_id"]: dict(r) for r in con.execute("SELECT * FROM robot_status")}
         pay = {r["robot_id"]: dict(r) for r in con.execute(
             "SELECT r.robot_id, "
@@ -121,17 +128,24 @@ def register(app, db, registry, web_dir, log, ist_day):
             "SUM(CASE WHEN r.applied=0 THEN 1 ELSE 0 END) AS waiting "
             "FROM recharges r LEFT JOIN orders o ON o.order_id=r.order_id "
             "GROUP BY r.robot_id")}
-        ids = [rid for rid, _ in listed]
+        ids = list(listed)
         ids += sorted((set(status) | set(pay)) - set(ids))
         out = []
         for rid in ids:
-            s, p = status.get(rid, {}), pay.get(rid, {})
+            s, p, reg = status.get(rid, {}), pay.get(rid, {}), listed.get(rid, {})
             last_seen = s.get("last_seen")
             free_state = {None: "none", 1: "waiting", 2: "applied"}.get(p.get("free_state"))
             out.append({
                 "robot_id": rid,
-                "model": models.get(rid),
-                "listed": rid in models,
+                "model": reg.get("model"),
+                "listed": rid in listed,
+                "disabled": bool(reg) and not reg.get("active"),
+                "serial": reg.get("serial"),
+                "notes": reg.get("notes"),
+                "added": reg.get("added"),
+                "added_by": reg.get("added_by"),
+                "updated": reg.get("updated"),
+                "updated_by": reg.get("updated_by"),
                 "last_seen": last_seen,
                 "online": bool(last_seen and now - last_seen < ONLINE_WITHIN_S),
                 "version": s.get("version"),
@@ -206,7 +220,7 @@ def register(app, db, registry, web_dir, log, ist_day):
             month=month,
             live={"month": money("live", "month"), "all": money("live")},
             test={"month": money("test", "month"), "all": money("test")},
-            robots={"listed": sum(r["listed"] for r in robots),
+            robots={"listed": sum(r["listed"] and not r["disabled"] for r in robots),
                     "reporting": len(reported),
                     "online": sum(r["online"] for r in robots),
                     "active_plan": sum(1 for r in reported if r["active"]),
@@ -233,6 +247,46 @@ def register(app, db, registry, web_dir, log, ist_day):
                 return jsonify(error="unknown robot"), 404
             return jsonify(robot=row, usage=daily_usage(con, robot_id),
                            payments=payments(con, robot_id, unpaid=True, limit=200))
+
+    # ── factory robot list: add / edit / disable ──────────────────────────
+    def write_refused():
+        """None if this is a genuine dashboard write, else an error response."""
+        if request.headers.get("X-Requested-With") != "hutark-admin" or not request.is_json:
+            return jsonify(error="bad request"), 400
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+            log.warning("admin write refused: origin %s", origin)
+            return jsonify(error="bad origin"), 403
+        return None
+
+    @app.post("/admin/api/robots")
+    def admin_add_robots():
+        refused = write_refused()
+        if refused:
+            return refused
+        body = request.get_json(silent=True)
+        items = body.get("robots") if isinstance(body, dict) else None
+        if not isinstance(items, list) or not items:
+            return jsonify(error="robots: a non-empty list is required"), 400
+        if len(items) > MAX_ROBOTS_PER_ADD:
+            return jsonify(error=f"at most {MAX_ROBOTS_PER_ADD} robots at once"), 400
+        results = registry.add(items, admin_user())
+        return jsonify(results=results, added=sum(r["ok"] for r in results))
+
+    @app.post("/admin/api/robots/<robot_id>")
+    def admin_update_robot(robot_id):
+        refused = write_refused()
+        if refused:
+            return refused
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not body:
+            return jsonify(error="nothing to change"), 400
+        row, err = registry.update(robot_id, body, admin_user())
+        if err == "unknown robot":
+            return jsonify(error=err), 404
+        if err:
+            return jsonify(error=err), 400
+        return jsonify(robot=row)
 
     @app.get("/admin/api/payments")
     def admin_payments():
