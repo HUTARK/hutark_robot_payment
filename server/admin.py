@@ -32,6 +32,8 @@ import time
 
 from flask import Response, jsonify, request, send_from_directory
 
+import records
+
 ADMIN_HEADER = "X-Hutark-Admin"
 ADMIN_USER_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 ONLINE_WITHIN_S = 15 * 60            # robots check in every 1-5 minutes
@@ -72,6 +74,10 @@ def register(app, db, registry, web_dir, log, ist_day):
     @app.get("/admin/admin.js")
     def admin_js():
         return web("admin.js", "text/javascript")
+
+    @app.get("/admin/records.js")
+    def admin_records_js():
+        return web("records.js", "text/javascript")
 
     @app.get("/admin/admin.css")
     def admin_css():
@@ -128,6 +134,9 @@ def register(app, db, registry, web_dir, log, ist_day):
             "SUM(CASE WHEN r.applied=0 THEN 1 ELSE 0 END) AS waiting "
             "FROM recharges r LEFT JOIN orders o ON o.order_id=r.order_id "
             "GROUP BY r.robot_id")}
+        open_claims = {r[0]: r[1] for r in con.execute(
+            "SELECT robot_id, COUNT(*) FROM claims WHERE status NOT IN "
+            "('closed','rejected') GROUP BY robot_id")}
         ids = list(listed)
         ids += sorted((set(status) | set(pay)) - set(ids))
         out = []
@@ -146,6 +155,9 @@ def register(app, db, registry, web_dir, log, ist_day):
                 "added_by": reg.get("added_by"),
                 "updated": reg.get("updated"),
                 "updated_by": reg.get("updated_by"),
+                **{f: reg.get(f) for f in records.RECORD_FIELDS},
+                "warranty": records.warranty_info(reg, ist_day(now)) if reg else None,
+                "open_claims": open_claims.get(rid, 0),
                 "last_seen": last_seen,
                 "online": bool(last_seen and now - last_seen < ONLINE_WITHIN_S),
                 "version": s.get("version"),
@@ -232,6 +244,12 @@ def register(app, db, registry, web_dir, log, ist_day):
                    "used_inr": round(sum(r["used_inr"] or 0 for r in reported), 2)},
             free_months={"issued": free["n"] or 0, "applied": free["applied"] or 0},
             abandoned_checkouts=abandoned,
+            claims={"open": sum(r["open_claims"] for r in robots)},
+            warranty={"active": sum(1 for r in robots if (r.get("warranty") or {})
+                                    .get("state") == "active" and not r["disabled"]),
+                      "ending_30d": sum(1 for r in robots if (r.get("warranty") or {})
+                                        .get("state") == "active" and not r["disabled"]
+                                        and r["warranty"]["days_left"] <= 30)},
             now=now)
 
     @app.get("/admin/api/robots")
@@ -287,6 +305,8 @@ def register(app, db, registry, web_dir, log, ist_day):
         if err:
             return jsonify(error=err), 400
         return jsonify(robot=row)
+
+    records.register(app, db, registry, log, ist_day, admin_user, write_refused)
 
     @app.get("/admin/api/payments")
     def admin_payments():

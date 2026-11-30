@@ -14,6 +14,7 @@
     <button role="tab" data-view="overview" aria-selected="true">Overview</button>
     <button role="tab" data-view="robots" aria-selected="false">Robots</button>
     <button role="tab" data-view="payments" aria-selected="false">Payments</button>
+    <button role="tab" data-view="claims" aria-selected="false">Claims</button>
   </nav>
   <div class="who">
     <span id="updated" class="muted"></span>
@@ -95,6 +96,39 @@
     <div id="robot-detail" class="card" hidden></div>
   </section>
 
+  <!-- Claims (records.js) -->
+  <section id="view-claims" class="view" hidden>
+    <div class="filters">
+      <select id="claim-status" aria-label="Status">
+        <option value="open">Open claims</option>
+        <option value="">All claims</option>
+        <option value="open_only">Status: open</option>
+        <option value="diagnosing">Status: diagnosing</option>
+        <option value="waiting_parts">Status: waiting for parts</option>
+        <option value="repaired">Status: repaired</option>
+        <option value="closed">Status: closed</option>
+        <option value="rejected">Status: rejected</option>
+      </select>
+      <select id="claim-team" aria-label="Team">
+        <option value="">All teams</option>
+        <option value="mechanical">Mechanical</option>
+        <option value="electrical">Electrical</option>
+        <option value="software">Software</option>
+        <option value="support">Support</option>
+        <option value="none">Not assigned</option>
+      </select>
+      <input id="claim-search" type="search" placeholder="Search robot, customer or title" aria-label="Search claims">
+      <a id="claims-csv" class="button" href="/admin/api/claims.csv" download>Download CSV</a>
+      <button id="claim-new" class="primary" type="button">+ New claim</button>
+    </div>
+    <div id="claim-form-box" class="card" hidden></div>
+    <div class="card">
+      <div class="table-wrap"><table id="claims"></table></div>
+      <p id="claims-empty" class="muted" hidden>No claims here.</p>
+    </div>
+    <div id="claim-detail" class="card" hidden></div>
+  </section>
+
   <!-- Payments -->
   <section id="view-payments" class="view" hidden>
     <div class="filters">
@@ -122,5 +156,6 @@
 
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="/admin/admin.js"></script>
+<script src="/admin/records.js"></script>
 </body>
 </html>

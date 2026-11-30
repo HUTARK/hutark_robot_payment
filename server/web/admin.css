@@ -95,7 +95,8 @@ button.danger { font: inherit; cursor: pointer; border: 1px solid var(--critical
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 #add-id, #bulk-text { text-transform: uppercase; }
 #add-id::placeholder, #bulk-text::placeholder { text-transform: none; }
-textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; margin-bottom: 8px; }
+textarea { width: 100%; font-size: 14px; margin-bottom: 8px; resize: vertical; }
+#bulk-text { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 details#bulk { margin: 6px 0 10px; }
 details#bulk summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 .result { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 0;

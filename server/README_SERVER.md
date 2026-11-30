@@ -67,6 +67,18 @@ accepted only for enabled robots on the list, so a typo on the payment page
 cannot pay for a robot that doesn't exist. The list is in force as soon as it
 holds one robot (or `AI_PLAN_ROBOTS` is set).
 
+**Robot records and warranty claims** (`records.py`, dashboard): each robot has a
+record – status (in production → QC passed → in stock → sold → in service →
+retired), hardware revision, build and sale dates, customer (name, city, phone,
+email) and warranty (`WARRANTY_MONTHS` = 12 from the sale date, or from a separate
+warranty start; months can be changed per robot). Setting a sale date marks a
+robot still in the factory as sold. The **Claims** tab opens a warranty / service
+claim per problem (category, team, status open → diagnosing → waiting for parts →
+repaired → closed / rejected, warranty decision judged on the report date and
+editable, parts replaced, cost, resolution, notes, full history, CSV export).
+Each robot page shows its record, its claims and a timeline of everything that
+happened to it. Customer phone and email are never written into the timeline.
+
 Optional `AI_PLAN_ROBOTS`: path of a `robots.txt` whose lines are **imported**
 into the table whenever the file changes (one robot per line, optionally
 followed by the model; `#` starts a comment). Taking a line out does not

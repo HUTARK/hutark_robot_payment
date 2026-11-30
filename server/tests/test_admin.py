@@ -126,7 +126,7 @@ def test_admin_page_headers(c):
     assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
     assert r.headers["Cache-Control"] == "no-store"
     html = r.get_data(as_text=True)
-    assert html.count("<script") == html.count("<script src=") == 1
+    assert html.count("<script") == html.count("<script src=") == 2      # admin.js, records.js
 
 
 # ── data ──────────────────────────────────────────────────────────────────

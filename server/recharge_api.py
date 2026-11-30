@@ -139,6 +139,22 @@ CREATE TABLE IF NOT EXISTS robots(
     active INTEGER NOT NULL DEFAULT 1, added REAL, added_by TEXT,
     updated REAL, updated_by TEXT, source TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS robots_id_nocase ON robots(upper(robot_id));
+-- What happened to a robot (record changes; see records.py), and warranty claims.
+CREATE TABLE IF NOT EXISTS robot_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, robot_id TEXT NOT NULL, at REAL NOT NULL,
+    by TEXT, kind TEXT, text TEXT);
+CREATE INDEX IF NOT EXISTS robot_events_robot ON robot_events(robot_id, at);
+CREATE TABLE IF NOT EXISTS claims(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, robot_id TEXT NOT NULL, title TEXT NOT NULL,
+    description TEXT, category TEXT, reported_on TEXT, status TEXT NOT NULL,
+    assigned_team TEXT, in_warranty INTEGER, warranty_decision TEXT, resolution TEXT,
+    parts_replaced TEXT, cost_inr REAL, opened REAL, opened_by TEXT, updated REAL,
+    updated_by TEXT, closed REAL);
+CREATE INDEX IF NOT EXISTS claims_robot ON claims(robot_id);
+CREATE TABLE IF NOT EXISTS claim_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, claim_id INTEGER NOT NULL, at REAL NOT NULL,
+    by TEXT, kind TEXT, text TEXT);
+CREATE INDEX IF NOT EXISTS claim_events_claim ON claim_events(claim_id, at);
 -- Usage per robot per day (IST) and plan: the last values reported that day.
 CREATE TABLE IF NOT EXISTS usage_daily(
     robot_id TEXT NOT NULL, day TEXT NOT NULL, recharge_id TEXT NOT NULL,
@@ -152,6 +168,12 @@ MIGRATIONS = {
     "recharges": [("applied", "INTEGER NOT NULL DEFAULT 0"),
                   ("applied_at", "REAL"), ("source", "TEXT"),
                   ("code_issued", "REAL")],      # when `code` was signed
+    # robot record (records.py): life cycle, sale, customer, warranty
+    "robots": [("status", "TEXT"), ("hw_revision", "TEXT"), ("build_date", "TEXT"),
+               ("sale_date", "TEXT"), ("warranty_start", "TEXT"),
+               ("warranty_months", "INTEGER"), ("customer_name", "TEXT"),
+               ("customer_phone", "TEXT"), ("customer_email", "TEXT"),
+               ("customer_city", "TEXT")],
 }
 RECHARGE_COLS = "payment_id, order_id, robot_id, credit_inr, days, code, created"
 
@@ -235,8 +257,7 @@ class RobotRegistry:
             self._sync_file()
         with self.db() as con:
             return [dict(r) for r in con.execute(
-                "SELECT robot_id, model, serial, notes, active, added, added_by, "
-                "updated, updated_by, source FROM robots ORDER BY added, rowid")]
+                "SELECT * FROM robots ORDER BY added, rowid")]
 
     @staticmethod
     def clean(item):
@@ -284,6 +305,9 @@ class RobotRegistry:
                             "added, added_by, source) VALUES (?,?,?,?,1,?,?,'admin')",
                             (vals["robot_id"], vals["model"], vals["serial"],
                              vals["notes"], now, user))
+                con.execute("INSERT INTO robot_events(robot_id, at, by, kind, text) "
+                            "VALUES (?,?,?,'record','Added to the factory list')",
+                            (vals["robot_id"], now, user))
                 out.append({"robot_id": vals["robot_id"], "ok": True})
         for r in out:
             if r["ok"]:
@@ -311,10 +335,21 @@ class RobotRegistry:
                 if not isinstance(changes["active"], bool):
                     return None, "active must be true or false"
                 active = 1 if changes["active"] else 0
+            now = time.time()
             con.execute("UPDATE robots SET model=?, serial=?, notes=?, active=?, "
                         "updated=?, updated_by=? WHERE robot_id=?",
                         (vals["model"], vals["serial"], vals["notes"], active,
-                         time.time(), user, robot_id))
+                         now, user, robot_id))
+            for key, label in (("model", "Model"), ("serial", "Serial"), ("notes", "Notes")):
+                if vals[key] != row[key]:
+                    con.execute("INSERT INTO robot_events(robot_id, at, by, kind, text) "
+                                "VALUES (?,?,?,'record',?)",
+                                (robot_id, now, user, f"{label}: {vals[key] or '(cleared)'}"))
+            if active != row["active"]:
+                con.execute("INSERT INTO robot_events(robot_id, at, by, kind, text) "
+                            "VALUES (?,?,?,'record',?)",
+                            (robot_id, now, user, "Enabled" if active else
+                             "Disabled (can't be paid for)"))
             new = dict(con.execute("SELECT * FROM robots WHERE robot_id=?",
                                    (robot_id,)).fetchone())
         log.info("admin %s updated robot %s: %s", user, robot_id,

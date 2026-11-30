@@ -125,6 +125,10 @@
     { title: "Seen", render: online },
     { title: "Paid (live)", num: true, render: function (r) { return rupees(r.paid_live_inr); } },
     { title: "Payments", num: true, render: function (r) { return String(r.payments); } },
+    { title: "Status", render: function (r) {
+        return window.HR ? window.HR.statusLabel(r.status) : (r.status || "–"); } },
+    { title: "Warranty", render: function (r) {
+        return window.HR ? window.HR.warrantyBadge(r.warranty, true) : "–"; } },
     { title: "Free month", render: function (r) {
         return { none: "–", waiting: "Waiting", applied: "Used" }[r.free_month] || "–"; } },
     { title: "Version", render: function (r) { return r.version || "–"; } }
@@ -163,7 +167,10 @@
      tile("ChatGPT answers", s.usage.answers.toLocaleString("en-IN"), "on current plans"),
      tile("Credit used", rupees(s.usage.used_inr, 2), "on current plans (OpenAI cost)"),
      tile("Free months", s.free_months.applied + " used", s.free_months.issued + " issued"),
-     tile("Checkouts not paid", String(s.abandoned_checkouts), "opened, then closed")
+     tile("Checkouts not paid", String(s.abandoned_checkouts), "opened, then closed"),
+     tile("Open claims", String((s.claims || {}).open || 0), "warranty / service"),
+     tile("In warranty", String((s.warranty || {}).active || 0),
+          ((s.warranty || {}).ending_30d || 0) + " ending within 30 days")
     ].forEach(function (x) { t.appendChild(x); });
     var att = state.robots.filter(needsAttention);
     $("attention-empty").hidden = att.length > 0;
@@ -216,6 +223,7 @@
     box.querySelector(".detail-head button").addEventListener("click", function () {
       state.selected = null; state.detail = null; box.hidden = true; renderRobots(); });
     if (r.listed) box.appendChild(robotFacts(r));
+    if (r.listed && window.HR) window.HR.robotSection(box, r);
 
     var tiles = el("div", { cls: "tiles" });
     [tile("Credit used", r.credit_inr ? rupees(r.used_inr, 2) + " of " + rupees(r.credit_inr) : "–",
@@ -333,7 +341,8 @@
       var err = el("span", { cls: "small", text: "" }); err.style.color = "var(--critical)";
       form.appendChild(el("div", { cls: "wide" }, [save, " ", cancel, " ", err]));
       actions.replaceWith(form);
-      cancel.addEventListener("click", function () { renderDetail(); });
+      state.editing = true;
+      cancel.addEventListener("click", function () { state.editing = false; renderDetail(); });
       form.addEventListener("submit", function (e) {
         e.preventDefault(); save.disabled = true;
         post("/admin/api/robots/" + encodeURIComponent(r.robot_id),
@@ -341,6 +350,7 @@
           .then(function (res) {
             save.disabled = false;
             if (res.status !== 200) { err.textContent = res.data.error || "Failed."; return; }
+            state.editing = false;
             load();
           });
       });
@@ -432,6 +442,15 @@
       $("bulk-text").value = "";
     });
   });
+
+  // shared with records.js
+  window.HA = { el: el, status: status, when: when, table: table, post: post, get: get,
+                rupees: rupees, load: load, state: state, show: show,
+                openRobot: function (id) {
+                  var r = state.robots.filter(function (x) { return x.robot_id === id; })[0];
+                  if (r) openRobot(r);
+                },
+                renderDetail: function () { renderDetail(); } };
 
   function istDay(date) {
     return new Date(date.getTime()).toLocaleDateString("en-CA", { timeZone: TZ });
@@ -563,7 +582,8 @@
       $("updated").textContent = "Updated " + new Date().toLocaleTimeString("en-IN",
         { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
       robotOptions(); renderOverview(); renderRobots(); renderPayments();
-      if (state.selected) loadRobot(state.selected, false);
+      if (window.HR) window.HR.load();
+      if (state.selected && !state.editing) loadRobot(state.selected, false);
     });
   }
   function applyUnpaidFilter() {
@@ -576,7 +596,7 @@
   function show(view) {
     state.view = view;
     hideTip();
-    ["overview", "robots", "payments"].forEach(function (v) {
+    ["overview", "robots", "payments", "claims"].forEach(function (v) {
       $("view-" + v).hidden = v !== view;
     });
     document.querySelectorAll(".tabs button").forEach(function (b) {
@@ -599,7 +619,7 @@
   $("pay-unpaid").addEventListener("change", applyUnpaidFilter);
 
   var start = (location.hash || "").slice(1);
-  show(["overview", "robots", "payments"].indexOf(start) >= 0 ? start : "overview");
+  show(["overview", "robots", "payments", "claims"].indexOf(start) >= 0 ? start : "overview");
   load();
   setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
 })();
