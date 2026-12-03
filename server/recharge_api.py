@@ -561,7 +561,10 @@ def create_app(env=None):
         resp = send_from_directory(WEB_DIR, name, mimetype=mimetype, max_age=300)
         resp.headers["Content-Security-Policy"] = WEB_CSP
         resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["Referrer-Policy"] = "no-referrer"      # robot id is in the URL
+        # Razorpay checks (live mode) that payments come from a registered website,
+        # so other sites may see our ORIGIN (https://api.hutark.com) - never the
+        # path or query, where the robot id is.
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         return resp
 
     @app.get("/")

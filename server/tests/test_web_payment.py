@@ -37,7 +37,7 @@ def test_web_files_served_with_security_headers(client, path, ctype):
     assert "script-src 'self' https://checkout.razorpay.com;" in csp
     assert "frame-ancestors 'none'" in csp and "'unsafe-eval'" not in csp
     assert r.headers["X-Content-Type-Options"] == "nosniff"
-    assert r.headers["Referrer-Policy"] == "no-referrer"
+    assert r.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
 
 
 def test_page_has_no_inline_script(client):
