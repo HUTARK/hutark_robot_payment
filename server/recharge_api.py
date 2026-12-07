@@ -17,6 +17,7 @@ Endpoints (full reference in SERVER_SETUP.md)
   GET  /ai-plan/robot?robot_id=X     is X a Hutark robot (+ model), for the pay page
   GET  /ai-plan/recharge-status?recharge_id=pay_X      applied yet? (pay page)
   GET  /recharge[?robot=X]           customer payment web page (web/recharge.html)
+  GET  /, /terms, /privacy, /refunds, /delivery, /contact   public website (web/site/)
   POST /ai-plan/checkin  {robot_id, plan, version}     the robot's regular check:
                                      reports its plan usage, answers like /pending
   GET  /admin, /admin/api/*          internal dashboard (admin.py; nginx login)
@@ -80,6 +81,9 @@ FREE_FIRST_MONTH = {"credit_inr": 300, "days": 30}
 # (robot switched off for a week) is re-signed - same recharge_id, credit and
 # days, so it still works only once - before /pending hands it out again.
 REFRESH_CODES_AFTER_S = 6 * 86400
+
+# "Last updated" date shown on the policy pages - change it when you edit them.
+SITE_UPDATED = "7 December 2026"
 
 REQUIRED_ENV = ("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET",
                 "RAZORPAY_WEBHOOK_SECRET", "HUTARK_AI_PRIVATE_KEY", "AI_PLAN_DB")
@@ -567,9 +571,38 @@ def create_app(env=None):
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         return resp
 
-    @app.get("/")
-    def root():
-        return redirect("/recharge", code=302)
+    # ── public website: home and policy pages (web/site/*.html) ──────────
+    # Razorpay (live) needs a real homepage with the product and its price -
+    # no redirect - and the policy pages. Prices come from PLANS, so the
+    # website can never show a different price from the one charged.
+    SITE_PAGES = {"/": "index.html", "/terms": "terms.html", "/privacy": "privacy.html",
+                  "/refunds": "refunds.html", "/delivery": "delivery.html",
+                  "/contact": "contact.html"}
+
+    def site_page():
+        name = SITE_PAGES[request.path]
+        with open(os.path.join(WEB_DIR, "site", name), encoding="utf-8") as f:
+            html = f.read()
+        plan = PLANS["monthly"]
+        for token, value in (("{{PRICE}}", f"{plan['price_inr']:,}"),
+                             ("{{CREDIT}}", f"{plan['credit_inr']:,}"),
+                             ("{{DAYS}}", str(plan["days"])),
+                             ("{{FREE_CREDIT}}", f"{(FREE_FIRST_MONTH or {}).get('credit_inr', 0):,}"),
+                             ("{{UPDATED}}", SITE_UPDATED)):
+            html = html.replace(token, value)
+        resp = app.response_class(html, mimetype="text/html")
+        resp.headers["Content-Security-Policy"] = WEB_CSP
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        resp.headers["Cache-Control"] = "public, max-age=300"
+        return resp
+
+    for path in SITE_PAGES:
+        app.add_url_rule(path, "site_" + (path.strip("/") or "home"), site_page)
+
+    @app.get("/site.css")
+    def site_css():
+        return web_file("site/site.css", "text/css")
 
     @app.get("/recharge")
     def recharge_page():

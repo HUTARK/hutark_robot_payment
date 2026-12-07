@@ -47,9 +47,38 @@ def test_page_has_no_inline_script(client):
     assert 'src="/recharge.js"' in html and "checkout.razorpay.com/v1/checkout.js" in html
 
 
-def test_root_redirects_to_page(client):
-    r = client.get("/")
-    assert r.status_code == 302 and r.headers["Location"].endswith("/recharge")
+@pytest.mark.parametrize("path,must", [
+    ("/", ["Pricing", "₹499", "₹300", "30 days", "/recharge", "first month free"]),
+    ("/terms", ["Terms &amp; Conditions", "₹499", "Grievance Officer", "Tirunelveli"]),
+    ("/privacy", ["Privacy Policy", "Razorpay", "OpenAI", "Mumbai"]),
+    ("/refunds", ["non-refundable", "no automatic", "5–7 working days"]),
+    ("/delivery", ["no physical shipping", "30-day"]),
+    ("/contact", ["info@hutark.com", "+91 73392 24811", "627416", "Keerthik Kumar S"]),
+])
+def test_site_pages_are_served_without_redirect(client, path, must):
+    r = client.get(path)
+    assert r.status_code == 200 and r.mimetype == "text/html"       # no redirect (Razorpay)
+    html = r.get_data(as_text=True)
+    for text in must:
+        assert text in html, (path, text)
+    assert "{{" not in html                                          # every token filled in
+    assert "<script" not in html
+    for link in ("/terms", "/privacy", "/refunds", "/delivery", "/contact"):
+        assert f'href="{link}"' in html                              # footer on every page
+    assert "script-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_site_prices_follow_the_plan(client, monkeypatch):
+    monkeypatch.setitem(recharge_api.PLANS, "monthly", {"price_inr": 599, "credit_inr": 350, "days": 30})
+    html = client.get("/").get_data(as_text=True)
+    assert "₹599" in html and "₹350" in html and "₹499" not in html
+
+
+def test_site_css_and_payment_page_footer(client):
+    assert client.get("/site.css").mimetype == "text/css"
+    html = client.get("/recharge").get_data(as_text=True)
+    for link in ("/terms", "/privacy", "/refunds", "/delivery", "/contact"):
+        assert f'href="{link}"' in html
 
 
 def test_no_path_traversal_via_web_routes(client):
