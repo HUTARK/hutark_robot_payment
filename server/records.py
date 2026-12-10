@@ -44,12 +44,30 @@ TEXT_LIMITS = {"customer_name": 80, "customer_city": 60, "title": 120,
 
 RECORD_FIELDS = ["status", "hw_revision", "build_date", "sale_date", "warranty_start",
                  "warranty_months", "customer_name", "customer_phone",
-                 "customer_email", "customer_city"]
+                 "customer_email", "customer_city",
+                 "price_inr", "plan_credit_inr", "plan_days"]   # per-robot price
 FIELD_LABELS = {"status": "Status", "hw_revision": "Hardware revision",
                 "build_date": "Build date", "sale_date": "Sale date",
                 "warranty_start": "Warranty start", "warranty_months": "Warranty months",
                 "customer_name": "Customer name", "customer_phone": "Customer phone",
-                "customer_email": "Customer email", "customer_city": "Customer city"}
+                "customer_email": "Customer email", "customer_city": "Customer city",
+                "price_inr": "Price (₹)", "plan_credit_inr": "ChatGPT credit (₹)",
+                "plan_days": "Valid for (days)"}
+# Per-robot price: each field overrides the standard plan; empty = standard.
+PRICE_LIMITS = {"price_inr": (1, 100000), "plan_credit_inr": (1, 100000),
+                "plan_days": (1, 366)}
+
+
+def effective_plan(row, standard):
+    """The plan a robot is charged: its own price/credit/days where set,
+    the standard plan for the rest."""
+    row = row or {}
+    plan = {"plan_id": "monthly",
+            "price_inr": row.get("price_inr") or standard["price_inr"],
+            "credit_inr": row.get("plan_credit_inr") or standard["credit_inr"],
+            "days": row.get("plan_days") or standard["days"]}
+    plan["custom"] = any(row.get(k) for k in PRICE_LIMITS)
+    return plan
 PRIVATE_FIELDS = {"customer_phone", "customer_email"}      # not echoed into the timeline
 
 
@@ -149,6 +167,16 @@ def register(app, db, registry, log, ist_day, admin_user, write_refused):
                         n = int(v) if isinstance(v, (int, str)) and not isinstance(v, bool) else None
                         if n is None or not 0 <= n <= 120:
                             return None, "warranty months: 0-120"
+                        out[f] = n
+                elif f in PRICE_LIMITS:
+                    if v in ("", None):
+                        out[f] = None
+                    else:
+                        lo, hi = PRICE_LIMITS[f]
+                        n = v if isinstance(v, int) and not isinstance(v, bool) else (
+                            int(v) if isinstance(v, str) and v.strip().isdigit() else None)
+                        if n is None or not lo <= n <= hi:
+                            return None, f"{FIELD_LABELS[f].lower()}: a whole number from {lo} to {hi}"
                         out[f] = n
                 elif f == "customer_phone":
                     v = (v or "").strip() if isinstance(v, str) else v

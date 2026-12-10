@@ -42,6 +42,14 @@
     return status(soon ? "warning" : "good", (short ? "Until " : "In warranty until ") + day(w.end) +
                   (soon ? " (" + w.days_left + " d)" : ""));
   }
+  function priceLabel(plan, short) {
+    if (!plan) return el("span", { cls: "muted", text: "–" });
+    var text = "₹" + plan.price_inr + (short ? " → ₹" + plan.credit_inr + " / " + plan.days + " d"
+      : " for ₹" + plan.credit_inr + " of ChatGPT usage, " + plan.days + " days");
+    return el("span", null, [text, plan.custom ? el("span", { cls: "badge", text: "custom" }) : null]);
+  }
+  function standard() { return (HA.state.summary || {}).standard_plan || {}; }
+
   function claimStatus(s) { return status(CLAIM_KIND[s] || "none", CLAIM_STATUS[s] || s); }
   function select(id, options, value, labels) {
     var s = el("select", { id: id });
@@ -75,6 +83,8 @@
     if (r.warranty && r.warranty.start)
       fact("Warranty period", day(r.warranty.start) + " – " + day(r.warranty.end) +
            " (" + r.warranty.months + " months)");
+    fact("Price", el("span", null, [priceLabel(r.plan),
+      r.plan && !r.plan.custom ? el("span", { cls: "muted small", text: "  (standard plan)" }) : null]));
     fact("Hardware revision", r.hw_revision || "–");
     fact("Build date", day(r.build_date));
     fact("Sale date", day(r.sale_date));
@@ -134,6 +144,13 @@
     var wm = field(form, "Warranty months", input("rec-wmonths",
                    r.warranty_months === null || r.warranty_months === undefined ? "" : r.warranty_months,
                    { type: "number", min: "0", max: "120", placeholder: "12" }));
+    var sp = standard();
+    var pr = field(form, "Price (₹) – empty = standard", input("rec-price", r.price_inr,
+                   { type: "number", min: "1", max: "100000", step: "1", placeholder: String(sp.price_inr || "") }));
+    var pc = field(form, "ChatGPT credit (₹)", input("rec-pcredit", r.plan_credit_inr,
+                   { type: "number", min: "1", max: "100000", step: "1", placeholder: String(sp.credit_inr || "") }));
+    var pd = field(form, "Valid for (days)", input("rec-pdays", r.plan_days,
+                   { type: "number", min: "1", max: "366", step: "1", placeholder: String(sp.days || "") }));
     var cn = field(form, "Customer name", input("rec-cname", r.customer_name, { maxlength: "80" }));
     var cc = field(form, "Customer city", input("rec-ccity", r.customer_city, { maxlength: "60" }));
     var cp = field(form, "Customer phone", input("rec-cphone", r.customer_phone, { maxlength: "20", type: "tel" }));
@@ -142,7 +159,8 @@
     var cancel = el("button", { cls: "link", type: "button", text: "Cancel" });
     var err = errorLine();
     form.appendChild(el("p", { cls: "muted small wide", text: "Setting a sale date marks a robot still in the " +
-      "factory as Sold. Warranty runs from the sale date unless a warranty start is set; default 12 months." }));
+      "factory as Sold. Warranty runs from the sale date unless a warranty start is set; default 12 months. " +
+      "Price, credit and days apply to this robot's next recharges only; leave them empty for the standard plan." }));
     form.appendChild(el("div", { cls: "wide" }, [save, " ", cancel, " ", err]));
     cancel.addEventListener("click", function () { editing(false); HA.renderDetail(); });
     form.addEventListener("submit", function (e) {
@@ -151,7 +169,10 @@
         hw_revision: hw.value.trim(), build_date: bd.value, sale_date: sd.value,
         warranty_start: ws.value, warranty_months: wm.value === "" ? "" : Number(wm.value),
         customer_name: cn.value, customer_city: cc.value, customer_phone: cp.value.trim(),
-        customer_email: ce.value.trim()
+        customer_email: ce.value.trim(),
+        price_inr: pr.value === "" ? "" : Number(pr.value),
+        plan_credit_inr: pc.value === "" ? "" : Number(pc.value),
+        plan_days: pd.value === "" ? "" : Number(pd.value)
       };
       // only send the status when it was changed, so a new sale date can mark the robot Sold
       if (st.value !== (r.status || "")) body.status = st.value;
@@ -358,6 +379,6 @@
   $("claim-search").addEventListener("input", renderClaims);
   $("claim-new").addEventListener("click", function () { openNewClaim(null); });
 
-  window.HR = { load: load, statusLabel: statusLabel, warrantyBadge: warrantyBadge,
+  window.HR = { load: load, statusLabel: statusLabel, warrantyBadge: warrantyBadge, priceLabel: priceLabel,
                 robotSection: robotSection };
 })();

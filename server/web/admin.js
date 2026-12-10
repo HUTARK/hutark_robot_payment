@@ -129,6 +129,8 @@
         return window.HR ? window.HR.statusLabel(r.status) : (r.status || "–"); } },
     { title: "Warranty", render: function (r) {
         return window.HR ? window.HR.warrantyBadge(r.warranty, true) : "–"; } },
+    { title: "Price", render: function (r) {
+        return window.HR ? window.HR.priceLabel(r.plan, true) : "–"; } },
     { title: "Free month", render: function (r) {
         return { none: "–", waiting: "Waiting", applied: "Used" }[r.free_month] || "–"; } },
     { title: "Version", render: function (r) { return r.version || "–"; } }

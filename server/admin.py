@@ -44,7 +44,7 @@ ADMIN_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-in
              "form-action 'none'; frame-ancestors 'none'")
 
 
-def register(app, db, registry, web_dir, log, ist_day):
+def register(app, db, registry, web_dir, log, ist_day, standard_plan):
     def admin_user():
         u = request.headers.get(ADMIN_HEADER, "")
         return u if ADMIN_USER_RE.match(u) else None
@@ -157,6 +157,7 @@ def register(app, db, registry, web_dir, log, ist_day):
                 "updated_by": reg.get("updated_by"),
                 **{f: reg.get(f) for f in records.RECORD_FIELDS},
                 "warranty": records.warranty_info(reg, ist_day(now)) if reg else None,
+                "plan": records.effective_plan(reg, standard_plan()),
                 "open_claims": open_claims.get(rid, 0),
                 "last_seen": last_seen,
                 "online": bool(last_seen and now - last_seen < ONLINE_WITHIN_S),
@@ -244,6 +245,7 @@ def register(app, db, registry, web_dir, log, ist_day):
                    "used_inr": round(sum(r["used_inr"] or 0 for r in reported), 2)},
             free_months={"issued": free["n"] or 0, "applied": free["applied"] or 0},
             abandoned_checkouts=abandoned,
+            standard_plan=dict(standard_plan()),
             claims={"open": sum(r["open_claims"] for r in robots)},
             warranty={"active": sum(1 for r in robots if (r.get("warranty") or {})
                                     .get("state") == "active" and not r["disabled"]),

@@ -57,7 +57,7 @@ def test_plans(client):
     r = client.get("/ai-plan/plans")
     assert r.status_code == 200
     assert r.get_json() == [{"plan_id": "monthly", "price_inr": 499,
-                             "credit_inr": 300, "days": 30}]
+                             "credit_inr": 300, "days": 30, "custom": False}]
 
 
 # ── order ─────────────────────────────────────────────────────────────────

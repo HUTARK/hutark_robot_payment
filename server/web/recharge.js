@@ -57,7 +57,7 @@
 
   // ── 2. plan ───────────────────────────────────────────────────────────
   function loadPlan() {
-    api("GET", "/ai-plan/plans").then(function (res) {
+    api("GET", "/ai-plan/plans?robot_id=" + encodeURIComponent(state.robot)).then(function (res) {
       var p = res.status === 200 && res.data && res.data[0];
       if (!p) { msg($("robot-err"), niceError(res, "Could not load the plan.")); return; }
       state.plan = p;

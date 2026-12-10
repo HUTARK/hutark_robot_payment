@@ -74,11 +74,13 @@ Factory hotspot address: `192.168.4.1` (use the address the app already uses to 
 
 ### Step 2 – show the price
 ```http
-GET https://api.hutark.com/ai-plan/plans
+GET https://api.hutark.com/ai-plan/plans?robot_id=LIZA001
 ```
 ```json
-[{"plan_id": "monthly", "price_inr": 499, "credit_inr": 300, "days": 30}]
+[{"plan_id": "monthly", "price_inr": 499, "credit_inr": 300, "days": 30, "custom": false}]
 ```
+**Always pass `robot_id`** – Hutark can give a robot its own price (`custom: true`),
+and `/order` charges exactly that robot's price.
 Show `price_inr` and "₹`credit_inr` of ChatGPT usage for `days` days".
 If a plan is active, add: *"Unused credit is added to the new plan."*
 Never hard-code these numbers – always display what the server returns.
@@ -181,7 +183,7 @@ Timeouts: ~30 s for `/order` and `/confirm`, ~10 s for the rest.
 
 | Method & path | Body / query | Success | Errors |
 |---|---|---|---|
-| `GET /ai-plan/plans` | – | `[{plan_id, price_inr, credit_inr, days}]` | – |
+| `GET /ai-plan/plans` | `?robot_id=X` | `[{plan_id, price_inr, credit_inr, days, custom}]` (that robot's price) | – |
 | `GET /ai-plan/robot` | `?robot_id=X` | `{robot_id, model}` | 400, 404 not a Hutark robot |
 | `POST /ai-plan/order` | `{robot_id, plan_id}` | `{order_id, amount_paise, currency, key_id, robot_id, plan_id}` | 400, 404 unknown robot, 429, 502 Razorpay unavailable |
 | `POST /ai-plan/confirm` | `{razorpay_order_id, razorpay_payment_id, razorpay_signature}` | `{code, recharge_id, robot_id, credit_inr, days}` | 400 not verified, 409, 429 |

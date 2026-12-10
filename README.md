@@ -97,8 +97,11 @@ Call the robot (same Wi-Fi) `GET http://<robot-ip>:5000/ai_plan`. Use its
 `remaining_inr`, `days_left`, …).
 
 ### Step 1 – show the price
-`GET https://api.hutark.com/ai-plan/plans` →
-`[{"plan_id":"monthly","price_inr":499,"credit_inr":300,"days":30}]`
+`GET https://api.hutark.com/ai-plan/plans?robot_id=GIYA001` →
+`[{"plan_id":"monthly","price_inr":499,"credit_inr":300,"days":30,"custom":false}]`
+
+**Always pass `robot_id`:** a robot can have its own price (set by Hutark in
+the admin dashboard; `custom: true`). `/order` charges that robot's price.
 
 Show `price_inr` (what the customer pays) and that the robot gets
 `credit_inr` of ChatGPT usage for `days` days.
@@ -204,7 +207,7 @@ Base URL `https://api.hutark.com`. JSON in and out. Errors are always
 | Method & path | Body / query | Success | Errors |
 |---|---|---|---|
 | `GET /health` | – | `{"ok": true}` | – |
-| `GET /ai-plan/plans` | – | `[{plan_id, price_inr, credit_inr, days}]` | – |
+| `GET /ai-plan/plans` | `?robot_id=X` (recommended) | `[{plan_id, price_inr, credit_inr, days, custom}]` – that robot's price; without robot_id the standard price | – |
 | `POST /ai-plan/order` | `{robot_id, plan_id}` | `{order_id, amount_paise, currency, key_id, robot_id, plan_id}` | 400 bad input, 429, 502 payment provider unavailable |
 | `POST /ai-plan/confirm` | `{razorpay_order_id, razorpay_payment_id, razorpay_signature}` | `{code, recharge_id, robot_id, credit_inr, days}` | 400 not verified / unknown order, 409 order already paid by another payment, 429 |
 | `GET /ai-plan/pending` | `?robot_id=X` | `[{recharge_id, code, credit_inr, days, created}]` | 400 missing robot_id, 429 |

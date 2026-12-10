@@ -63,6 +63,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import ai_recharge
+import records
 
 # ── PLANS (business decision) ─────────────────────────────────────────────
 # price_inr = what the customer pays; credit_inr = rupees of OpenAI usage the
@@ -177,7 +178,10 @@ MIGRATIONS = {
                ("sale_date", "TEXT"), ("warranty_start", "TEXT"),
                ("warranty_months", "INTEGER"), ("customer_name", "TEXT"),
                ("customer_phone", "TEXT"), ("customer_email", "TEXT"),
-               ("customer_city", "TEXT")],
+               ("customer_city", "TEXT"),
+               # per-robot price (admin dashboard); NULL = standard plan
+               ("price_inr", "INTEGER"), ("plan_credit_inr", "INTEGER"),
+               ("plan_days", "INTEGER")],
 }
 RECHARGE_COLS = "payment_id, order_id, robot_id, credit_inr, days, code, created"
 
@@ -621,11 +625,27 @@ def create_app(env=None):
     def health():
         return jsonify(ok=True)
 
+    def robot_plan(robot_id):
+        """The plan this robot is charged (its own price, or the standard one)."""
+        row = None
+        if registry.enabled:
+            with db() as con:
+                r = con.execute("SELECT price_inr, plan_credit_inr, plan_days FROM robots "
+                                "WHERE robot_id=?", (robot_id,)).fetchone()
+            row = dict(r) if r else None
+        return records.effective_plan(row, PLANS["monthly"])
+
     @app.get("/ai-plan/plans")
     def plans():
-        return jsonify([{"plan_id": pid, "price_inr": p["price_inr"],
-                         "credit_inr": p["credit_inr"], "days": p["days"]}
-                        for pid, p in PLANS.items()])
+        """?robot_id=X gives that robot's price (robots can have their own)."""
+        robot_id = _str(request.args.get("robot_id"))
+        if robot_id and ROBOT_ID_RE.match(robot_id):
+            listed = registry.lookup(robot_id)[0]
+            if listed:
+                return jsonify([robot_plan(listed)])
+        p = PLANS["monthly"]
+        return jsonify([{"plan_id": "monthly", "price_inr": p["price_inr"],
+                         "credit_inr": p["credit_inr"], "days": p["days"], "custom": False}])
 
     @app.post("/ai-plan/order")
     def create_order():
@@ -643,6 +663,7 @@ def create_app(env=None):
             log.warning("order refused: unknown robot %s from %s", robot_id, client_ip())
             return jsonify(error="unknown robot_id"), 404
         robot_id = listed                       # exact spelling from the list
+        plan = robot_plan(robot_id)             # this robot's own price, if set
         amount = int(round(plan["price_inr"] * 100))
         try:
             r = requests.post(RAZORPAY_ORDERS_URL,
@@ -906,7 +927,8 @@ def create_app(env=None):
                        applied=bool(row["applied"]), applied_at=row["applied_at"])
 
     import admin                                 # internal dashboard (/admin)
-    admin.register(app, db, registry, WEB_DIR, log, ist_day)
+    admin.register(app, db, registry, WEB_DIR, log, ist_day,
+                   standard_plan=lambda: PLANS["monthly"])
     return app
 
 
