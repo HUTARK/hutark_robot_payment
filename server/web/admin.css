@@ -27,7 +27,8 @@ body { margin: 0; background: var(--bg); color: var(--text);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .top { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 20px;
   align-items: center; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.brand { font-weight: 800; letter-spacing: .16em; color: var(--accent); font-size: 13px; }
+.brand { display: flex; align-items: center; gap: 6px; }
+.brand img { height: 26px; width: auto; display: block; }
 .brand span { letter-spacing: 0; font-weight: 600; color: var(--text-2); margin-left: 6px; }
 .tabs { display: flex; gap: 4px; }
 .tabs button { font: inherit; font-weight: 600; border: 0; background: none; color: var(--text-2);

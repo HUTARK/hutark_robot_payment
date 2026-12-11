@@ -608,6 +608,21 @@ def create_app(env=None):
     def site_css():
         return web_file("site/site.css", "text/css")
 
+    # logo and icons (made from the official logo, web/site/)
+    ASSETS = {"logo.png": "image/png", "logo-dark.png": "image/png",
+              "icon-32.png": "image/png", "icon-180.png": "image/png",
+              "icon-512.png": "image/png"}
+
+    @app.get("/assets/<name>")
+    def site_asset(name):
+        if name not in ASSETS:
+            return jsonify(error="not found"), 404
+        return web_file("site/" + name, ASSETS[name])
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return web_file("site/favicon.ico", "image/x-icon")
+
     @app.get("/recharge")
     def recharge_page():
         return web_file("recharge.html", "text/html")

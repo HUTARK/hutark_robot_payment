@@ -197,3 +197,26 @@ def test_new_lookups_are_rate_limited(client):
     assert codes == [200] * limit
     r = client.get("/ai-plan/recharge-status?recharge_id=pay_X")
     assert r.status_code == 429 and r.headers["Retry-After"] == "60"
+
+
+@pytest.mark.parametrize("path,mime", [
+    ("/assets/logo.png", "image/png"), ("/assets/logo-dark.png", "image/png"),
+    ("/assets/icon-32.png", "image/png"), ("/assets/icon-180.png", "image/png"),
+    ("/assets/icon-512.png", "image/png"), ("/favicon.ico", "image/x-icon"),
+])
+def test_logo_and_icons(client, path, mime):
+    r = client.get(path)
+    assert r.status_code == 200 and r.mimetype == mime and len(r.data) > 500
+
+
+@pytest.mark.parametrize("path", ["/assets/site.css", "/assets/../recharge_api.py",
+                                  "/assets/terms.html", "/assets/nope.png"])
+def test_assets_only_serves_the_listed_files(client, path):
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("page", ["/", "/terms", "/recharge"])
+def test_pages_show_the_logo(client, page):
+    html = client.get(page).get_data(as_text=True)
+    assert 'src="/assets/logo.png"' in html and 'alt="Hutark"' in html
+    assert 'href="/favicon.ico"' in html

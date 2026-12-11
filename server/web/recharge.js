@@ -101,7 +101,7 @@
           key: o.key_id, order_id: o.order_id, amount: o.amount_paise, currency: o.currency,
           name: "Hutark", description: "AI plan – robot " + o.robot_id,
           notes: { robot_id: o.robot_id },
-          theme: { color: "#1f5eff" },
+          theme: { color: "#5106d9" },
           handler: function (r) { paid(r); },
           modal: { ondismiss: done }
         });

@@ -1,11 +1,11 @@
 :root {
   --bg: #f6f7f9; --card: #ffffff; --text: #15171c; --muted: #5b6270; --line: #e2e5eb;
-  --accent: #1f5eff; --accent-text: #ffffff; --soft: #eaf0ff;
+  --accent: #5106d9; --accent-text: #ffffff; --soft: #efe7ff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f1115; --card: #171a20; --text: #eceef2; --muted: #9aa1ad; --line: #2a2f38;
-    --accent: #5b8cff; --accent-text: #0b0d11; --soft: #1a2440;
+    --accent: #a78bfa; --accent-text: #120a26; --soft: #241a3d;
   }
 }
 * { box-sizing: border-box; }
@@ -18,7 +18,8 @@ a { color: var(--accent); }
 /* header */
 .top { background: var(--card); border-bottom: 1px solid var(--line); }
 .top .wrap { display: flex; align-items: center; gap: 18px; min-height: 60px; flex-wrap: wrap; }
-.brand { font-weight: 800; letter-spacing: .18em; color: var(--accent); text-decoration: none; font-size: 15px; }
+.brand { display: block; line-height: 0; }
+.brand img { height: 40px; width: auto; }
 .top nav { display: flex; gap: 16px; flex-wrap: wrap; margin-left: auto; align-items: center; }
 .top nav a { color: var(--text); text-decoration: none; font-size: 15px; }
 .top nav a.btn { color: var(--accent-text); }
